@@ -1,0 +1,4 @@
+device/secrets.py
+.venv/
+firmware/
+__pycache__/
