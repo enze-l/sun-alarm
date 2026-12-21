@@ -6,6 +6,7 @@ Usage:
   tools/push.py put FILE [FILE..]  upload files to the board's root (no reset)
   tools/push.py exec "CODE"        run one line of Python on the board, print output
   tools/push.py reset              hard-reset the board
+  tools/push.py monitor            show what the running program prints (Ctrl-C to quit)
 
 Options:
   --host HOST   board address (default daylight-alarm.local, or $DAYLIGHT_HOST)
@@ -167,6 +168,22 @@ class WebREPL:
         lines = out.decode(errors="replace").split("\r\n")
         return "\n".join(lines[1:-1])  # drop the echoed command and the prompt
 
+    def monitor(self):
+        """Print the board's output as it arrives, without interrupting it."""
+        self.drain(0.3)  # skip the login banner
+        self.sock.settimeout(None)  # wait as long as it takes for output
+        try:
+            while True:
+                self._read_frame()
+                if self.text:
+                    sys.stdout.write(self.text.decode(errors="replace").replace("\r\n", "\n"))
+                    sys.stdout.flush()
+                    self.text = b""
+        except KeyboardInterrupt:
+            print()
+        finally:
+            self.sock.close()
+
     def reset(self):
         self.interrupt()
         self._write(b"import machine; machine.reset()\r", FRAME_TXT)
@@ -201,6 +218,7 @@ def main():
     p_exec.add_argument("code")
     sub.add_parser("reset")
     sub.add_parser("sync")
+    sub.add_parser("monitor")
     args = ap.parse_args()
     cmd = args.cmd or "sync"
 
@@ -217,6 +235,9 @@ def main():
             repl.put(f, "/" + Path(f).name)
     elif cmd == "exec":
         print(repl.exec(args.code))
+    elif cmd == "monitor":
+        print(f"Watching {args.host}, Ctrl-C to stop.")
+        repl.monitor()
     elif cmd == "reset":
         repl.reset()
         print("Board is resetting.")
