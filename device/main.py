@@ -53,10 +53,7 @@ async def main():
         b.start()
     asyncio.create_task(clock.keep_synced())
     alarm.start()
-    try:
-        await api.start()
-    except Exception as e:
-        log("api: could not start: %r" % e)
+    api.start()
     await asyncio.Event().wait()  # never set: the tasks above do all the work
 
 
