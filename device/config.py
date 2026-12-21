@@ -34,5 +34,5 @@ GAMMA = 2.2  # makes equal steps look equally bright to the eye
 MIN_PULSE_US = 6.4
 START_PERCENT = 50  # brightness the first time the light is turned on
 
-# --- Main loop --------------------------------------------------------------
-TICK_MS = 10
+# --- Timing -----------------------------------------------------------------
+TICK_MS = 10  # how often a fade or a held button updates; idle, nothing runs

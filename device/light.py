@@ -1,37 +1,42 @@
 # The dimmable LED strip: on/off state, brightness, and smooth PWM output.
 # Knows nothing about buttons; main.py decides what each button does.
+# Pins and tuning come from config.py. The fade runs as an asyncio task
+# (start()) that sleeps while nothing changes.
 
+import time
+
+import asyncio
 from machine import PWM, Pin
+
+import config
+from log import log
 
 MAX_DUTY = 65535
 
 
 class Light:
-    def __init__(self, pin, freq, gamma, min_pulse_us, fade_percent_per_s, start_percent, status_led_pin=None, log=None):
-        self.pwm = PWM(Pin(pin), freq=freq, duty_u16=0)
-        self.freq = freq
-        self.gamma = gamma
+    def __init__(self):
+        self.pwm = PWM(Pin(config.PIN_STRIP), freq=config.PWM_FREQ, duty_u16=0)
         # duty where the strip starts to glow: the module's shortest pulse
-        self.min_duty = max(1, int(min_pulse_us * freq / 1e6 * MAX_DUTY))
-        self.fade_per_ms = fade_percent_per_s / 1000  # one speed for every fade
-        self.status_led = Pin(status_led_pin, Pin.OUT, value=0) if status_led_pin is not None else None
-        self.log = log
+        self.min_duty = max(1, int(config.MIN_PULSE_US * config.PWM_FREQ / 1e6 * MAX_DUTY))
+        self.fade_per_ms = config.RAMP_PERCENT_PER_S / 1000  # one speed for every fade
+        self.status_led = Pin(config.PIN_STATUS_LED, Pin.OUT, value=0)
 
         self.on = False
-        self.level = float(start_percent)  # brightness while on, 0..100; kept while off
+        self.level = float(config.START_PERCENT)  # brightness while on, 0..100; kept while off
         self._shown = 0.0  # brightness on the strip right now, 0..100
         self._duty = 0  # PWM duty on the strip right now
+        self._changed = asyncio.Event()  # wakes the fade task
 
     def _say(self, what):
-        if self.log:
-            duty = self._to_duty(self.level)
-            self.log("light: %s (level %.1f %%, duty %d/%d = %.3f %% power, %.1f us pulse)" % (
-                what, self.level, duty, MAX_DUTY, 100 * duty / MAX_DUTY, duty / MAX_DUTY * 1e6 / self.freq))
+        duty = self._to_duty(self.level)
+        log("light: %s (level %.1f %%, duty %d/%d = %.3f %% power, %.1f us pulse)" % (
+            what, self.level, duty, MAX_DUTY, 100 * duty / MAX_DUTY, duty / MAX_DUTY * 1e6 / config.PWM_FREQ))
 
     def _set_on(self, on):
         self.on = on
-        if self.status_led:
-            self.status_led.value(1 if on else 0)
+        self._changed.set()
+        self.status_led.value(1 if on else 0)
 
     def is_lit(self):
         """True while the strip gets any power, including while it fades out."""
@@ -56,6 +61,7 @@ class Light:
             self._set_on(True)
             self.level = 0.0  # turning on with "brighter" starts from dark
         self.level = max(0.0, min(100.0, self.level + percent))
+        self._changed.set()
         if self.level == 0:
             self._set_on(False)
             self.level = 10.0  # next toggle-on comes back visible, not black
@@ -77,20 +83,35 @@ class Light:
         makes equal steps look equally bright."""
         if percent <= 0:
             return 0
-        return int(self.min_duty + (MAX_DUTY - self.min_duty) * (percent / 100) ** self.gamma)
+        return int(self.min_duty + (MAX_DUTY - self.min_duty) * (percent / 100) ** config.GAMMA)
 
     def _write(self, duty):
         self._duty = duty
         self.pwm.duty_u16(duty)
 
-    def update(self, dt_ms):
-        """Move the strip's output toward the target. Call every tick."""
-        target = self.level if self.on else 0.0
-        if self._shown == target:
-            return
+    def _target(self):
+        return self.level if self.on else 0.0
+
+    def _step(self, dt_ms):
+        """Move the strip's output dt_ms worth of fade toward the target."""
         # every change fades at the same speed as holding up/down, so its time
         # depends on how far it goes
         step = self.fade_per_ms * dt_ms
-        diff = target - self._shown
-        self._shown = target if abs(diff) <= step else self._shown + (step if diff > 0 else -step)
+        diff = self._target() - self._shown
+        self._shown = self._target() if abs(diff) <= step else self._shown + (step if diff > 0 else -step)
         self._write(self._to_duty(self._shown))
+
+    def start(self):
+        return asyncio.create_task(self._run())
+
+    async def _run(self):
+        last = time.ticks_ms()
+        while True:
+            if self._shown == self._target():
+                self._changed.clear()
+                await self._changed.wait()  # sleeps until toggle() or change()
+                last = time.ticks_ms()
+            await asyncio.sleep_ms(config.TICK_MS)
+            now = time.ticks_ms()
+            self._step(time.ticks_diff(now, last))
+            last = now

@@ -1,87 +1,101 @@
-# A push button: reads one GPIO, debounces it and turns it into events.
+# A push button: a GPIO interrupt wakes it, it debounces and publishes events.
 #
-# Call update() regularly (every few ms). It calls the handlers you set:
-#   on_press()          as soon as the button goes down (debounced)
-#   on_click()          on release, if it was let go before hold_ms (a short press)
-#   on_hold()           once, when it has been down for hold_ms
-#   on_holding(dt_ms)   on every update() while held, with the ms since the last one
-#   on_hold_end()       on release, if it was held
-#   on_release()        on every release, after on_click / on_hold_end
-# Every handler is optional.
+# Subscribe with button.subscribe(event, handler). Events:
+#   "press"            as soon as the button goes down (debounced)
+#   "click"            on release, if it was let go before HOLD_MS (a short press)
+#   "hold"             once, when it has been down for HOLD_MS
+#   "holding" (dt_ms)  every TICK_MS while held, with the ms since the last one
+#   "hold_end"         on release, if it was held
+#   "release"          on every release, after "click" / "hold_end"
+#
+# Wiring and timing come from config.py. Nothing polls the pin: the task
+# sleeps until the pin changes. Start it with start() from inside a running
+# asyncio loop.
 
 import time
 
+import asyncio
 from machine import Pin
 
+import config
+from events import Publisher
+from log import log
 
-class Button:
-    def __init__(self, name, pin, active_low=True, debounce_ms=30, hold_ms=500, log=None):
+
+class Button(Publisher):
+    EVENTS = ("press", "click", "hold", "holding", "hold_end", "release")
+
+    def __init__(self, name, pin):
+        super().__init__()
         self.name = name
-        self.active_low = active_low
-        self.debounce_ms = debounce_ms
-        self.hold_ms = hold_ms
-        self.log = log
-        self.pin = Pin(pin, Pin.IN, Pin.PULL_UP if active_low else Pin.PULL_DOWN)
-
-        self.on_press = None
-        self.on_click = None
-        self.on_hold = None
-        self.on_holding = None
-        self.on_hold_end = None
-        self.on_release = None
+        self.pin = Pin(pin, Pin.IN, Pin.PULL_UP if config.BUTTONS_ACTIVE_LOW else Pin.PULL_DOWN)
 
         self.pressed = False  # debounced state
         self.held = False
-        self._raw = self.is_down()
-        self._raw_since = time.ticks_ms()
-        self._pressed_since = 0
-        self._last_update = time.ticks_ms()
+        self._edge = asyncio.ThreadSafeFlag()  # set by the interrupt on every change
+        self.pin.irq(lambda _: self._edge.set(), Pin.IRQ_FALLING | Pin.IRQ_RISING)
 
     def is_down(self):
         """Raw (not debounced) reading: is the button pressed right now?"""
-        return (self.pin.value() == 0) == self.active_low
+        return (self.pin.value() == 0) == config.BUTTONS_ACTIVE_LOW
 
-    def _emit(self, handler, *args):
-        if handler:
-            handler(*args)
+    def start(self):
+        return asyncio.create_task(self._run())
 
     def _say(self, what):
-        if self.log:
-            self.log("button %s: %s" % (self.name, what))
+        log("button %s: %s" % (self.name, what))
 
-    def update(self, now=None):
-        if now is None:
-            now = time.ticks_ms()
-        dt = time.ticks_diff(now, self._last_update)
-        self._last_update = now
+    async def _settle(self):
+        """Wait until the pin has stopped bouncing; return whether it is down."""
+        while True:
+            try:
+                await asyncio.wait_for_ms(self._edge.wait(), config.DEBOUNCE_MS)
+            except asyncio.TimeoutError:
+                return self.is_down()  # quiet for DEBOUNCE_MS: this is the real state
 
-        raw = self.is_down()
-        if raw != self._raw:
-            self._raw = raw
-            self._raw_since = now
+    async def _released_within(self, ms):
+        """True if the button is let go within ms, False if still down after it."""
+        deadline = time.ticks_add(time.ticks_ms(), ms)
+        while True:
+            left = time.ticks_diff(deadline, time.ticks_ms())
+            if left <= 0:
+                return False
+            try:
+                await asyncio.wait_for_ms(self._edge.wait(), left)
+            except asyncio.TimeoutError:
+                return False
+            if not await self._settle():
+                return True
 
-        stable = time.ticks_diff(now, self._raw_since) >= self.debounce_ms
-        if stable and raw != self.pressed:
-            self.pressed = raw
-            if raw:
-                self._pressed_since = now
-                self._say("pressed")
-                self._emit(self.on_press)
+    async def _run(self):
+        if self.is_down():  # already pressed at start: wait for it to be let go first
+            while await self._settle():
+                await self._edge.wait()
+
+        while True:
+            await self._edge.wait()  # sleeps until the pin changes
+            if not await self._settle():
+                continue  # just noise
+
+            self.pressed = True
+            self._say("pressed")
+            self.publish("press")
+
+            if await self._released_within(config.HOLD_MS):
+                self._say("clicked")
+                self.publish("click")
             else:
-                was_held, self.held = self.held, False
-                if was_held:
-                    self._say("released after hold")
-                    self._emit(self.on_hold_end)
-                else:
-                    self._say("clicked")
-                    self._emit(self.on_click)
-                self._emit(self.on_release)
-            return
-
-        if self.pressed:
-            if not self.held and time.ticks_diff(now, self._pressed_since) >= self.hold_ms:
                 self.held = True
                 self._say("held")
-                self._emit(self.on_hold)
-            if self.held:
-                self._emit(self.on_holding, dt)
+                self.publish("hold")
+                last = time.ticks_ms()
+                while not await self._released_within(config.TICK_MS):
+                    now = time.ticks_ms()
+                    self.publish("holding", time.ticks_diff(now, last))
+                    last = now
+                self.held = False
+                self._say("released after hold")
+                self.publish("hold_end")
+
+            self.pressed = False
+            self.publish("release")

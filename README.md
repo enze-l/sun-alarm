@@ -6,7 +6,10 @@ MicroPython v1.29.0 on a Lolin S2 Mini (ESP32-S2), programmed over Wi-Fi.
 
 - `device/`: files copied to the board's root
   - `boot.py`: connects to Wi-Fi (hostname `daylight-alarm`) and starts WebREPL
-  - `main.py`: the alarm program (currently a heartbeat blink on the LED)
+  - `main.py`: wires the buttons to the LED strip (subscribes to button events)
+  - `button.py`, `light.py`, `events.py`, `log.py`: interrupt-driven buttons,
+    the fading strip, the publish/subscribe helper and the log they share
+  - `config.py`: pins and tuning, read directly by the button and light code
   - `secrets.py`: Wi-Fi name and password, WebREPL password (not in git)
 - `tools/push.py`: uploads code over Wi-Fi (standard-library Python only)
 - `firmware/`: the MicroPython image that was flashed
