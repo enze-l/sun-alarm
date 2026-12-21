@@ -6,17 +6,18 @@
 import time
 
 import asyncio
-from machine import PWM, Pin
+from machine import Pin
 
 import config
+from finepwm import FinePWM
 from log import log
 
-MAX_DUTY = 65535
+MAX_DUTY = FinePWM.MAX
 
 
 class Light:
     def __init__(self):
-        self.pwm = PWM(Pin(config.PIN_STRIP), freq=config.PWM_FREQ, duty_u16=0)
+        self.pwm = FinePWM(config.PIN_STRIP, config.PWM_FREQ)
         # duty where the strip starts to glow: the module's shortest pulse
         self.min_duty = max(1, int(config.MIN_PULSE_US * config.PWM_FREQ / 1e6 * MAX_DUTY))
         self.fade_per_ms = config.RAMP_PERCENT_PER_S / 1000  # one speed for every fade
@@ -50,6 +51,28 @@ class Light:
         else:
             self._set_on(True)
             self._say("on")
+
+    def switch(self, on):
+        """Fade on (True) or off (False); nothing happens if it already is."""
+        if on and not self.on:
+            self._set_on(True)
+            self._say("on")
+        elif not on and (self.on or self.is_lit()):
+            self._set_on(False)
+            self._say("off")
+
+    def brightness(self):
+        """Brightness it is on at or heading to, 0..100 (0 while off)."""
+        return self.level if self.on else 0.0
+
+    def set_level(self, percent):
+        """Fade to percent (> 0), turning on if needed. Used by the alarm."""
+        if percent <= 0:
+            return
+        self.level = min(100.0, float(percent))
+        if not self.on:
+            self._set_on(True)
+        self._changed.set()
 
     def change(self, percent, quiet=False):
         """Brighten (percent > 0) or dim (percent < 0)."""
@@ -87,7 +110,7 @@ class Light:
 
     def _write(self, duty):
         self._duty = duty
-        self.pwm.duty_u16(duty)
+        self.pwm.write(duty)
 
     def _target(self):
         return self.level if self.on else 0.0
@@ -107,7 +130,8 @@ class Light:
     async def _run(self):
         last = time.ticks_ms()
         while True:
-            if self._shown == self._target():
+            # done once the target is reached and the PWM has taken the last value
+            if self._shown == self._target() and not self.pwm.pending():
                 self._changed.clear()
                 await self._changed.wait()  # sleeps until toggle() or change()
                 last = time.ticks_ms()

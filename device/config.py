@@ -28,11 +28,22 @@ STEP_PERCENT = 5  # one press of up/down (0.1 = 1000 levels, for diagnosing)
 RAMP_PERCENT_PER_S = 40 / 3
 GAMMA = 2.2  # makes equal steps look equally bright to the eye
 # Pulse length of the faintest glow; all brightness above off starts here.
-# Picked by hand on the strip: 6.4 us (duty 126 at 300 Hz). The module doesn't
+# Picked by hand on the strip as 6.4 us, which the old 13-bit PWM rounded to
+# 6.1 us (15 steps), so 6.1 is the glow that was chosen. The module doesn't
 # switch on at all below about 2-4 us.
 # Too low: a dark pause at the start of a fade. Too high: a pop when it starts.
-MIN_PULSE_US = 6.4
+MIN_PULSE_US = 6.1
 START_PERCENT = 50  # brightness the first time the light is turned on
 
 # --- Timing -----------------------------------------------------------------
 TICK_MS = 10  # how often a fade or a held button updates; idle, nothing runs
+
+# --- HTTP API ---------------------------------------------------------------
+HTTP_PORT = 80  # http://daylight-alarm.local/
+
+# --- Clock and alarm --------------------------------------------------------
+NTP_HOST = "pool.ntp.org"
+NTP_RESYNC_H = 6  # set the clock from the internet again this often
+UTC_OFFSET_H = 1  # local standard time vs UTC (Central Europe: 1)
+EU_DST = True  # add an hour of summer time, last Sunday of March to October
+SUNRISE_MINUTES = 30  # the light starts brightening this long before the alarm

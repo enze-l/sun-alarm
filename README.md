@@ -9,10 +9,33 @@ MicroPython v1.29.0 on a Lolin S2 Mini (ESP32-S2), programmed over Wi-Fi.
   - `main.py`: wires the buttons to the LED strip (subscribes to button events)
   - `button.py`, `light.py`, `events.py`, `log.py`: interrupt-driven buttons,
     the fading strip, the publish/subscribe helper and the log they share
+  - `api.py`: the HTTP API (below); `alarm.py`: the sunrise alarm;
+    `clock.py`: NTP time and the time zone (CET/CEST, set in `config.py`)
   - `config.py`: pins and tuning, read directly by the button and light code
   - `secrets.py`: Wi-Fi name and password, WebREPL password (not in git)
 - `tools/push.py`: uploads code over Wi-Fi (standard-library Python only)
 - `firmware/`: the MicroPython image that was flashed
+
+## HTTP API
+
+Served on port 80. Replies are JSON. Use `curl -4` with the `.local` name: the
+IPv6 lookup otherwise stalls for ~5 s.
+
+```bash
+curl -4 daylight-alarm.local/                       # state: on, brightness, alarm
+curl -4 daylight-alarm.local/brightness             # brightness in %, an int (0 when off)
+curl -4 -X POST daylight-alarm.local/toggle         # flip on/off
+curl -4 -X POST daylight-alarm.local/toggle?on=true # or on=false; body {"on": true} works too
+curl -4 -X POST daylight-alarm.local/up             # one step brighter, like a button click
+curl -4 -X POST daylight-alarm.local/down           # one step darker
+curl -4 -X POST daylight-alarm.local/alarm?time=07:30  # full brightness at the next 07:30
+curl -4 daylight-alarm.local/alarm                  # the alarm, if set
+curl -4 -X DELETE daylight-alarm.local/alarm        # cancel (or POST /alarm/cancel)
+```
+
+The alarm starts a sunrise 30 minutes before the set time (`SUNRISE_MINUTES`)
+and reaches 100 % at that time. It rings once and survives a reboot. Any button
+press, or `/toggle`, `/up`, `/down`, during the sunrise stops it.
 
 ## Programming over Wi-Fi
 
