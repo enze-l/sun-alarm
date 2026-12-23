@@ -26,7 +26,6 @@ STEP_PERCENT = 5  # one press of up/down (0.1 = 1000 levels, for diagnosing)
 # Speed of every fade: holding up/down, a 5 % step, the middle button on/off.
 # 0 to 100 % in 7.5 s, so a 5 % step takes about 0.4 s.
 RAMP_PERCENT_PER_S = 40 / 3
-GAMMA = 2.2  # makes equal steps look equally bright to the eye
 # Pulse length of the faintest glow; all brightness above off starts here.
 # Picked by hand on the strip as 6.4 us, which the old 13-bit PWM rounded to
 # 6.1 us (15 steps), so 6.1 is the glow that was chosen. The module doesn't

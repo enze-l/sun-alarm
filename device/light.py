@@ -99,14 +99,15 @@ class Light:
     # --- output -------------------------------------------------------------
 
     def _to_duty(self, percent):
-        """Brightness 0..100 -> PWM duty.
+        """Brightness 0..100 -> PWM duty, on an exponential curve.
 
         Anything above 0 starts at min_duty, where the strip begins to glow, so
-        no part of the range (or of a fade) is spent dark. A gamma curve on top
-        makes equal steps look equally bright."""
+        no part of the range (or of a fade) is spent dark. From there every
+        step multiplies the duty by the same factor up to MAX_DUTY at 100 %,
+        which the eye sees as even steps across the whole range."""
         if percent <= 0:
             return 0
-        return int(self.min_duty + (MAX_DUTY - self.min_duty) * (percent / 100) ** config.GAMMA)
+        return int(self.min_duty * (MAX_DUTY / self.min_duty) ** (percent / 100))
 
     def _write(self, duty):
         self._duty = duty
